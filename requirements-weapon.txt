@@ -1,0 +1,4 @@
+# Optional custom YOLO weapon detection dependencies.
+ultralytics>=8.3,<9
+opencv-python>=4.9,<5
+PyYAML>=6,<7
