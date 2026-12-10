@@ -2,6 +2,23 @@
 
 This is a detection-only module for visible firearm and knife objects. It does not infer intent, possession, threat, or illegal activity; detections are candidates for human review. Occlusion, distance, lighting, replicas, tools and visually similar objects can cause errors.
 
+## Pipeline integration
+
+The detector is integrated as an optional second model in `main.py`. It runs on the original video frame, independently of the existing ONNX/COCO detector, and draws candidate boxes in red. Candidate events are saved to the existing SQLite event database with an annotated JPEG under `data/evidence` (or the evidence folder beside the configured database). Events are rate-limited per class and explicitly marked as requiring human review.
+
+Weapon detection is disabled by default. Enable it only after placing a trained checkpoint at `models/weapon_best.pt` (or setting another path below):
+
+~~~yaml
+weapon_detection:
+  enabled: true
+  model_path: "models/weapon_best.pt"
+  confidence_threshold: 0.35
+  iou_threshold: 0.45
+  cooldown_seconds: 10
+~~~
+
+Run the complete pipeline with `--mode all`, or isolate the weapon detector with `--mode weapon`. The isolated mode disables fall and intrusion. `--mode fall` and `--mode intrusion` also disable weapon detection so those demos remain isolated.
+
 ## Checkpoint requirement
 
 Supply a custom Ultralytics YOLO checkpoint with both a firearm class (firearm, gun, pistol, handgun, rifle, weapon) and knife class (knife, dagger, blade). Standard COCO weights are not a weapon detector. The repository does not include trained weapon weights, and inference fails clearly if the checkpoint is missing or either class is absent.
