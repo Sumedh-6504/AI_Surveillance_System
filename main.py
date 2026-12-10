@@ -49,9 +49,11 @@ class SurveillanceSystem:
         if mode == "fall":
             self.config.fall_detection.enabled = True
             self.config.intrusion.enabled = False
+            self.config.weapon_detection.enabled = False
         elif mode == "intrusion":
             self.config.fall_detection.enabled = False
             self.config.intrusion.enabled = True
+            self.config.weapon_detection.enabled = False
         elif mode == "weapon":
             self.config.fall_detection.enabled = False
             self.config.intrusion.enabled = False
