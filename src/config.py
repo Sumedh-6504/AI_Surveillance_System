@@ -19,6 +19,14 @@ class DetectionConfig(BaseModel):
     classes: List[str] = ["person", "vehicle", "bag"]
 
 
+class WeaponDetectionConfig(BaseModel):
+    enabled: bool = False
+    model_path: str = "models/weapon_best.pt"
+    confidence_threshold: float = 0.35
+    iou_threshold: float = 0.45
+    cooldown_seconds: float = 10.0
+
+
 class BehaviorConfig(BaseModel):
     backend: str = "mediapipe"  # "mediapipe", "vljepa2", or "hybrid"
     model_name: str = "facebook/vjepa2-vitl-fpc64-256"
@@ -101,6 +109,7 @@ class Config(BaseModel):
     tracking: TrackingConfig
     intrusion: IntrusionConfig = IntrusionConfig()
     fall_detection: FallDetectionConfig = FallDetectionConfig()
+    weapon_detection: WeaponDetectionConfig = WeaponDetectionConfig()
     alerting: AlertingConfig
     rules: RulesConfig
     optimization: OptimizationConfig
