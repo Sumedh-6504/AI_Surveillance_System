@@ -268,16 +268,12 @@ class SurveillanceSystem:
             0: "person", 1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck",
             24: "backpack", 26: "handbag", 28: "suitcase", 43: "knife", 76: "scissors"
         }
-        class_names = ["person", "vehicle", "bag", "knife", "gun"]
         for det in detections:
             cls_val = det.get("class", 0)
             if isinstance(cls_val, int):
-                if cls_val in coco_names:
-                    det["class"] = coco_names[cls_val]
-                elif cls_val < len(class_names):
-                    det["class"] = class_names[cls_val]
-                else:
-                    det["class"] = "unknown"
+                # Only map class IDs explicitly defined by COCO. In particular,
+                # COCO has no firearm class; never guess a gun from an index.
+                det["class"] = coco_names.get(cls_val, "unknown")
 
         results["detections"] = detections
 
