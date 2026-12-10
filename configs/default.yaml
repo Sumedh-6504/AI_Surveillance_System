@@ -13,8 +13,6 @@ detection:
     - person
     - vehicle
     - bag
-    - knife
-    - gun
 
 behavior:
   # Primary backend: VL-JEPA2 (facebook/vjepa2-vitl-fpc64-256, 0.7B params)
