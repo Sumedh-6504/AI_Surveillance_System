@@ -26,6 +26,14 @@ behavior:
   input_resolution: 224
   confidence_threshold: 0.6
 
+weapon_detection:
+  # Disabled until a trained custom checkpoint with firearm and knife classes is supplied.
+  enabled: false
+  model_path: "models/weapon_best.pt"
+  confidence_threshold: 0.35
+  iou_threshold: 0.45
+  cooldown_seconds: 10
+
 fall_detection:
   # Opt-in: download yolov8n-pose.pt into models/ before enabling.
   enabled: false
