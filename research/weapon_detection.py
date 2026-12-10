@@ -59,7 +59,10 @@ class WeaponDetector:
         results = self.model.predict(source=frame, **kwargs)
         detections = []
         for result in results:
-            for box in (getattr(result, "boxes", None) or []):
+            boxes = getattr(result, "boxes", None)
+            if boxes is None:
+                continue
+            for box in boxes:
                 class_id = int(box.cls.item() if hasattr(box.cls, "item") else box.cls)
                 if class_id not in self.class_ids:
                     continue
