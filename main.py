@@ -17,6 +17,7 @@ from src.database.models import init_db, save_event, get_events
 from src.detection.event_policy import detection_signature, should_save_detection
 from src.detection.intrusion import RestrictedZone, IntrusionMonitor
 from src.detection.fall_pose import PoseFallDetector, FallConfig
+from research.weapon_detection import WeaponDetector
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "surveillance.db"
@@ -41,8 +42,8 @@ class SurveillanceSystem:
         # Load configuration
         print(f"Loading config from {config_path}...")
         self.config = load_config(config_path)
-        if mode not in ("all", "fall", "intrusion"):
-            raise ValueError("mode must be all, fall, or intrusion")
+        if mode not in ("all", "fall", "intrusion", "weapon"):
+            raise ValueError("mode must be all, fall, intrusion, or weapon")
         self.mode = mode
         self.debug_fall = debug_fall
         if mode == "fall":
@@ -51,7 +52,11 @@ class SurveillanceSystem:
         elif mode == "intrusion":
             self.config.fall_detection.enabled = False
             self.config.intrusion.enabled = True
-        print(f"Surveillance mode: {self.mode}; fall enabled={self.config.fall_detection.enabled}; intrusion enabled={self.config.intrusion.enabled}")
+        elif mode == "weapon":
+            self.config.fall_detection.enabled = False
+            self.config.intrusion.enabled = False
+            self.config.weapon_detection.enabled = True
+        print(f"Surveillance mode: {self.mode}; fall enabled={self.config.fall_detection.enabled}; intrusion enabled={self.config.intrusion.enabled}; weapon enabled={self.config.weapon_detection.enabled}")
         self.db_path = resolve_db_path(db_path)
         self.source = source if source is not None else self.config.camera.rtsp_url
         if not self.source.isdigit() and not self.source.startswith(("rtsp://", "http://", "https://")):
@@ -76,6 +81,22 @@ class SurveillanceSystem:
             iou_threshold=det_cfg.iou_threshold,
             device=device
         )
+
+        # Optional custom weapon model. Never substitute COCO class IDs for firearm/knife classes.
+        self.weapon_detector = None
+        self.weapon_last_saved = {}
+        weapon_cfg = self.config.weapon_detection
+        if weapon_cfg.enabled:
+            weapon_path = Path(weapon_cfg.model_path).expanduser()
+            if not weapon_path.is_absolute():
+                weapon_path = PROJECT_ROOT / weapon_path
+            self.weapon_detector = WeaponDetector(
+                weapon_path,
+                confidence=weapon_cfg.confidence_threshold,
+                iou=weapon_cfg.iou_threshold,
+                device=("cpu" if device == "cpu" else (0 if device == "cuda" else None)),
+            )
+            print(f"Custom weapon detector loaded: {weapon_path}")
 
         # Initialize behavior analyzer using hybrid backend
         # Hybrid = rule-based + VL-JEPA2 temporal clip support
@@ -229,7 +250,8 @@ class SurveillanceSystem:
             "detections": [],
             "tracks": [],
             "behaviors": [],
-            "alerts": []
+            "alerts": [],
+            "weapon_detections": []
         }
 
         # Preprocess frame
@@ -258,6 +280,23 @@ class SurveillanceSystem:
                     det["class"] = "unknown"
 
         results["detections"] = detections
+
+        # Run the separately trained firearm/knife detector on the original frame.
+        # Its class map is independent of the COCO/ONNX detector above.
+        if self.weapon_detector is not None:
+            try:
+                weapon_detections = self.weapon_detector.detect(frame)
+                results["weapon_detections"] = weapon_detections
+                for weapon in weapon_detections:
+                    self._record_weapon(frame, weapon)
+                    results["alerts"].append({
+                        "rule": f"WEAPON_CANDIDATE_{weapon.label.upper()}",
+                        "severity": "high",
+                    })
+            except Exception as exc:
+                print(f"Weapon model inference failed; disabling weapon analysis: {exc}")
+                self.weapon_detector = None
+
 
         # Store a snapshot when the scene changes, with a 60-second heartbeat
         # for unchanged scenes. Alerts are still saved independently.
@@ -435,6 +474,56 @@ class SurveillanceSystem:
             if evidence_name:
                 image_path.unlink(missing_ok=True)
 
+    def _record_weapon(self, frame, weapon):
+        """Persist a weapon-candidate event and annotated evidence with per-class cooldown."""
+        from uuid import uuid4
+        now = time.monotonic()
+        cooldown = float(self.config.weapon_detection.cooldown_seconds)
+        last_saved = self.weapon_last_saved.get(weapon.label, 0.0)
+        if now - last_saved < cooldown:
+            return
+
+        evidence_dir = Path(self.db_path).parent / "evidence"
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"weapon_{weapon.label}_{uuid4().hex}.jpg"
+        image_path = evidence_dir / filename
+        annotated = frame.copy()
+        x1, y1, x2, y2 = map(int, weapon.xyxy)
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 0, 255), 3)
+        cv2.putText(
+            annotated,
+            f"REVIEW: {weapon.label.upper()} {weapon.confidence:.2f}",
+            (x1, max(22, y1 - 8)),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2,
+        )
+        evidence_name = filename if cv2.imwrite(str(image_path), annotated) else None
+        if evidence_name is None:
+            print("WARNING: Weapon evidence screenshot could not be saved")
+
+        event_id = save_event(
+            db_path=self.db_path, event_type="alert", severity="high",
+            camera_id="cam1", frame_id=self.frame_count,
+            rule_name=f"WEAPON_CANDIDATE_{weapon.label.upper()}",
+            detections=[{
+                "class": weapon.label,
+                "confidence": float(weapon.confidence),
+                "track_id": None,
+                "bbox": [float(value) for value in weapon.xyxy],
+            }],
+            metadata={
+                "candidate_type": weapon.label,
+                "requires_human_review": True,
+                "evidence_file": evidence_name,
+            },
+        )
+        if event_id > 0:
+            self.weapon_last_saved[weapon.label] = now
+            print(f"\nWEAPON CANDIDATE saved: class={weapon.label}, event_id={event_id}, evidence={evidence_name}")
+        else:
+            print("\nERROR: Weapon candidate event was not saved")
+            if evidence_name:
+                image_path.unlink(missing_ok=True)
+
     def _record_fall(self, frame, fall):
         """Save a high-severity suspected-fall event and its local evidence."""
         from uuid import uuid4
@@ -482,6 +571,16 @@ class SurveillanceSystem:
             cv2.rectangle(frame, (zx1, zy1), (zx2, zy2), (0, 0, 255), 2)
             cv2.putText(frame, "RESTRICTED ZONE", (zx1, max(20, zy1 - 8)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+
+        # Draw custom weapon candidates independently of the COCO detector.
+        for weapon in results.get("weapon_detections", []):
+            x1, y1, x2, y2 = map(int, weapon.xyxy)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 0, 255), 3)
+            cv2.putText(
+                frame, f"REVIEW: {weapon.label} {weapon.confidence:.2f}",
+                (x1, max(22, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX,
+                0.6, (0, 0, 255), 2,
+            )
 
         # Draw tracks
         for track in results.get("tracks", []):
@@ -533,9 +632,9 @@ def main():
     )
     parser.add_argument(
         "--mode",
-        choices=("all", "fall", "intrusion"),
+        choices=("all", "fall", "intrusion", "weapon"),
         default="all",
-        help="Isolate fall detection or intrusion detection for exam demos"
+        help="Select all detections or isolate fall, intrusion, or weapon detection"
     )
     parser.add_argument(
         "--debug-fall",
