@@ -34,7 +34,7 @@ weapon_detection:
 
 fall_detection:
   # Opt-in: download yolov8n-pose.pt into models/ before enabling.
-  enabled: false
+  enabled: true
   model_path: "models/yolov8n-pose.pt"
   confirmation_seconds: 0.8
   cooldown_seconds: 20
