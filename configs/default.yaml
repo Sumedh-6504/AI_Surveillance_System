@@ -13,8 +13,6 @@ detection:
     - person
     - vehicle
     - bag
-    - knife
-    - gun
 
 behavior:
   # Primary backend: VL-JEPA2 (facebook/vjepa2-vitl-fpc64-256, 0.7B params)
@@ -25,6 +23,28 @@ behavior:
   use_openvino: false
   input_resolution: 224
   confidence_threshold: 0.6
+
+weapon_detection:
+  # Disabled until a trained custom checkpoint with firearm and knife classes is supplied.
+  enabled: false
+  model_path: "models/weapon_best.pt"
+  confidence_threshold: 0.35
+  iou_threshold: 0.45
+  cooldown_seconds: 10
+
+fall_detection:
+  # Opt-in: download yolov8n-pose.pt into models/ before enabling.
+  enabled: true
+  model_path: "models/yolov8n-pose.pt"
+  confirmation_seconds: 0.8
+  cooldown_seconds: 20
+  min_drop_ratio: 0.12
+
+intrusion:
+  enabled: true
+  # Normalized rectangle [left, top, right, bottom], between 0 and 1
+  zone: [0.35, 0.25, 0.75, 0.85]
+  cooldown_seconds: 20
 
 tracking:
   max_age: 30
